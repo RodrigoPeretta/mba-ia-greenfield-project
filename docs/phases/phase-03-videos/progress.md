@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 9/12 completed
+**SIs:** 10/12 completed
 
 ### SI-03.1 — Infra: broker de fila, object storage e FFmpeg no ambiente Docker
 - **Status:** completed
@@ -96,9 +96,15 @@
   - **Ambiente (follow-up):** o watch do `nest start` no bind mount do Windows não percebe mudanças de arquivo (sem inotify). O worker continuou com o código antigo até um `docker compose restart video-worker`. Vale `CHOKIDAR_USEPOLLING`/`watchOptions` ou documentar o restart.
 
 ### SI-03.10 — Reconciliação de processamento e limpeza de uploads abandonados
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 24 passing (unit `video-reconciliation.service.spec` ×7, integration `video-reconciliation.service.integration-spec` ×5 com DB + MinIO + Valkey reais, mais `video-processing.processor.spec`, `video-processing.module.spec` e `worker.module.spec` ajustados); `tsc --noEmit` OK; ESLint 0 erros. ACs verificados com o `video-worker` real (dados de teste removidos).
+- **Observations:**
+  - ACs no worker real: depois de 2 reinícios, `getJobSchedulers()` mostra exatamente 1 scheduler `reconcile-videos` com `every: 900000`. Um `processing` de 2h sem job foi reenfileirado e terminou `ready` (3000 ms, thumbnail). O draft de 25h teve o registro removido e o multipart abortado (`ListParts` → `NoSuchUpload`); o draft de 1h ficou com o multipart aberto. O AC de "job ainda na fila não ganha um segundo" foi verificado no integration test (sem processor consumindo); com o worker ativo, o job seria consumido antes da checagem.
+  - Na primeira criação o scheduler `every` dispara um job imediatamente (a reconciliação rodou na subida do worker). Nos reinícios seguintes o `upsert` mantém o `next` e não dispara de novo.
+  - **Além do plano:** se `queue.getJob(videoId)` devolve um job já `completed`/`failed` (estado não vivo), ele é removido antes do `enqueue`, porque com `jobId = videoId` o `add` seria no-op. A remoção do draft filtra por `status = draft` (`DELETE ... WHERE id AND status`), para não apagar um vídeo concluído entre a busca e a remoção. Estados vivos considerados: `active`, `waiting`, `delayed`, `prioritized`, `waiting-children`.
+  - Risco residual: um draft de mais de 24h concluído exatamente durante a limpeza pode ter o multipart abortado antes do `complete` (o registro é preservado, e o complete responde `UPLOAD_INCOMPLETE`). É improvável com o limite de 24h; aceito.
+  - O `worker.module.spec` (SI-03.7) deixou de chamar `module.init()`: com o `OnApplicationBootstrap` deste SI, o `init` faria upsert do scheduler e consumiria jobs reais contra o banco de dev compartilhado. O `compile()` já conecta o DataSource, e a asserção continua valendo. O `video-processing.module.spec` passou a carregar `videosConfig`, e o `processor.spec` ganhou o mock do `VideoReconciliationService` e o teste de roteamento.
+  - Na primeira execução combinada das 5 suítes o Jest imprimiu `Jest did not exit one second after the test run has completed`. Não se repetiu em 2 novas execuções combinadas nem com as suítes isoladas. É intermitente; provavelmente o fechamento de conexões (pg/ioredis) passa de 1 s. Vale observar no full suite.
 
 ### SI-03.11 — Endpoints GET /videos/:slug, /stream e /download
 - **Status:** pending

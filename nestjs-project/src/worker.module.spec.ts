@@ -9,7 +9,8 @@ describe('WorkerModule', () => {
     const module = await Test.createTestingModule({
       imports: [WorkerModule],
     }).compile();
-    await module.init();
+    // No init(): bootstrap hooks would upsert the reconcile scheduler and start
+    // consuming jobs against the shared dev DB. compile() already connects.
 
     expect(module.get(DataSource).isInitialized).toBe(true);
     expect(module.get(StorageService)).toBeInstanceOf(StorageService);

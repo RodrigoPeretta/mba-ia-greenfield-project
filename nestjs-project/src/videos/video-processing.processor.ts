@@ -5,6 +5,7 @@ import { InvalidMediaError } from '../media/media.errors';
 import { VIDEO_JOBS, VIDEO_PROCESSING_QUEUE } from '../queue/queue.constants';
 import type { ProcessVideoJobData } from './video-processing.producer';
 import { VideoProcessingService } from './video-processing.service';
+import { VideoReconciliationService } from './video-reconciliation.service';
 import {
   VIDEO_FAILURE_REASONS,
   type VideoFailureReason,
@@ -20,7 +21,10 @@ export const VIDEO_PROCESSING_WORKER_OPTIONS = {
 export class VideoProcessingProcessor extends WorkerHost {
   private readonly logger = new Logger(VideoProcessingProcessor.name);
 
-  constructor(private readonly videoProcessingService: VideoProcessingService) {
+  constructor(
+    private readonly videoProcessingService: VideoProcessingService,
+    private readonly videoReconciliationService: VideoReconciliationService,
+  ) {
     super();
   }
 
@@ -28,9 +32,21 @@ export class VideoProcessingProcessor extends WorkerHost {
     switch (job.name) {
       case VIDEO_JOBS.PROCESS_VIDEO:
         return this.processVideo(job as Job<ProcessVideoJobData>);
+      case VIDEO_JOBS.RECONCILE_VIDEOS:
+        return this.reconcile();
       default:
         throw new UnrecoverableError(`Unknown job name: ${job.name}`);
     }
+  }
+
+  private async reconcile(): Promise<void> {
+    const requeued =
+      await this.videoReconciliationService.requeueStaleProcessing();
+    const removed =
+      await this.videoReconciliationService.cleanupAbandonedUploads();
+    this.logger.log(
+      `Reconciliation: ${requeued} stale video(s) re-enqueued, ${removed} abandoned draft(s) removed`,
+    );
   }
 
   private async processVideo(job: Job<ProcessVideoJobData>): Promise<void> {

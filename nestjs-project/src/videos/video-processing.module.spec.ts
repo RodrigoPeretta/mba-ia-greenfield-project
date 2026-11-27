@@ -6,11 +6,13 @@ import databaseConfig from '../config/database.config';
 import mediaConfig from '../config/media.config';
 import queueConfig from '../config/queue.config';
 import storageConfig from '../config/storage.config';
+import videosConfig from '../config/videos.config';
 import { QueueModule } from '../queue/queue.module';
 import { Video } from './entities/video.entity';
 import { VideoProcessingModule } from './video-processing.module';
 import { VideoProcessingProcessor } from './video-processing.processor';
 import { VideoProcessingService } from './video-processing.service';
+import { VideoReconciliationService } from './video-reconciliation.service';
 
 describe('VideoProcessingModule', () => {
   it('should compile with autoLoadEntities and resolve the processor and service', async () => {
@@ -21,7 +23,7 @@ describe('VideoProcessingModule', () => {
       imports: [
         ConfigModule.forRoot({
           isGlobal: true,
-          load: [storageConfig, mediaConfig, queueConfig],
+          load: [storageConfig, mediaConfig, queueConfig, videosConfig],
         }),
         TypeOrmModule.forRoot({
           type: 'postgres',
@@ -43,6 +45,9 @@ describe('VideoProcessingModule', () => {
     );
     expect(module.get(VideoProcessingProcessor)).toBeInstanceOf(
       VideoProcessingProcessor,
+    );
+    expect(module.get(VideoReconciliationService)).toBeInstanceOf(
+      VideoReconciliationService,
     );
     expect(module.get(DataSource).getMetadata(Video).relations).toHaveLength(1);
     await module.close();

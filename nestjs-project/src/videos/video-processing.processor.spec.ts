@@ -4,6 +4,7 @@ import { InvalidMediaError } from '../media/media.errors';
 import { VIDEO_JOBS } from '../queue/queue.constants';
 import { VideoProcessingProcessor } from './video-processing.processor';
 import { VideoProcessingService } from './video-processing.service';
+import { VideoReconciliationService } from './video-reconciliation.service';
 import { VIDEO_FAILURE_REASONS } from './videos.constants';
 
 const videoId = '5f6b1d7e-1b1a-4c55-9f0c-1f5e2d3c4b5a';
@@ -23,6 +24,10 @@ describe('VideoProcessingProcessor', () => {
     processVideo: jest.fn(),
     markFailed: jest.fn(),
   };
+  const videoReconciliationService = {
+    requeueStaleProcessing: jest.fn(),
+    cleanupAbandonedUploads: jest.fn(),
+  };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -30,6 +35,10 @@ describe('VideoProcessingProcessor', () => {
       providers: [
         VideoProcessingProcessor,
         { provide: VideoProcessingService, useValue: videoProcessingService },
+        {
+          provide: VideoReconciliationService,
+          useValue: videoReconciliationService,
+        },
       ],
     }).compile();
     processor = module.get(VideoProcessingProcessor);
@@ -40,6 +49,29 @@ describe('VideoProcessingProcessor', () => {
       await processor.process(buildJob());
 
       expect(videoProcessingService.processVideo).toHaveBeenCalledWith(videoId);
+    });
+
+    it('should route reconcile-videos to requeue then cleanup, in sequence', async () => {
+      const calls: string[] = [];
+      videoReconciliationService.requeueStaleProcessing.mockImplementation(
+        () => {
+          calls.push('requeue');
+          return Promise.resolve(0);
+        },
+      );
+      videoReconciliationService.cleanupAbandonedUploads.mockImplementation(
+        () => {
+          calls.push('cleanup');
+          return Promise.resolve(0);
+        },
+      );
+
+      await processor.process(
+        buildJob({ name: VIDEO_JOBS.RECONCILE_VIDEOS, data: {} }),
+      );
+
+      expect(calls).toEqual(['requeue', 'cleanup']);
+      expect(videoProcessingService.processVideo).not.toHaveBeenCalled();
     });
 
     it('should fail unknown job names without retrying and without processing', async () => {
