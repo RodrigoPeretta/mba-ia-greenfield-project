@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 8/12 completed
+**SIs:** 9/12 completed
 
 ### SI-03.1 — Infra: broker de fila, object storage e FFmpeg no ambiente Docker
 - **Status:** completed
@@ -84,9 +84,16 @@
   - O ffmpeg recebeu `-v error` além dos args do plano, para que logs de progresso não encham o buffer de stderr.
 
 ### SI-03.9 — Processor do job process-video (metadados, thumbnail e status terminal)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 36 passing nas suites afetadas: as 4 do SI (`video-processing.service.spec`, `.service.integration-spec`, `.processor.spec`, `.module.spec`) + `worker.module.spec`, as 3 de `src/media` e `video-processing.producer.integration-spec`; `tsc --noEmit` OK; ESLint 0 erros. Os 6 ACs foram verificados ponta a ponta com o container `video-worker` real (script no scratchpad, banco de dev; dados de teste removidos ao final).
+- **Observations:**
+  - **Falha transitória virava `INVALID_MEDIA` (corrigido com aprovação do Rodrigo):** com o worker real, um original ausente (404) terminava `failed/INVALID_MEDIA` numa única tentativa, porque o ffprobe sai com código ≠ 0 também em erro de HTTP ou de rede (limitação anotada no SI-03.8). Correção em duas camadas: (1) `processVideo` faz `headObject` do original antes do probe; original ausente ou S3 fora geram erro comum, retentável. (2) `MediaService.probe` (SI-03.8) não converte em `InvalidMediaError` quando o stderr contém `Server returned`, `Connection refused/timed out/reset`, `Failed to resolve hostname` ou `Network is unreachable` (`FFMPEG_TRANSIENT_INPUT_ERRORS`). Novos testes: 404 e storage inacessível não viram `InvalidMediaError` (media integration); original ausente gera erro retentável (unit e integration do processing).
+  - ACs no worker real: vídeo válido → `ready` (3000 ms, 1920x1080, `h264`, `thumbnail_key`, `processed_at`) e `thumbnail.jpg` com `Content-Type: image/jpeg`; texto → `failed/INVALID_MEDIA` sem log de retry (1 tentativa); original ausente → tentativas 1/3 e 2/3 com retry (10 s, 20 s) → `failed/PROCESSING_FAILED`; reexecutar o job de um vídeo `ready` → `Skipping ... status is ready`, registro e ETag da thumbnail inalterados; o container continuou `Up` depois das falhas.
+  - **Entidades no worker:** com `autoLoadEntities`, o worker só conhece entidades registradas via `forFeature`. A relação `Video → Channel → User` exigiu importar `UsersModule` (que traz `ChannelsModule`) no `VideoProcessingModule`, além dos módulos listados no plano. O `video-processing.module.spec` compila com `autoLoadEntities` e verifica a relação.
+  - O teste de integração do service usa o service com colaboradores reais, mas sem o processor, para não subir um worker BullMQ no Jest. O roteamento e o handler `failed` são cobertos pelo unit test do processor.
+  - Job com nome desconhecido falha com `UnrecoverableError` (sem retry) e é ignorado pelo handler `failed`. O roteamento de `reconcile-videos` fica com o SI-03.10.
+  - `generateTestVideo`, `NOT_A_VIDEO` e `jpegWidth` foram para `src/test/media-fixtures.ts`, reaproveitados pelo integration spec do SI-03.8.
+  - **Ambiente (follow-up):** o watch do `nest start` no bind mount do Windows não percebe mudanças de arquivo (sem inotify). O worker continuou com o código antigo até um `docker compose restart video-worker`. Vale `CHOKIDAR_USEPOLLING`/`watchOptions` ou documentar o restart.
 
 ### SI-03.10 — Reconciliação de processamento e limpeza de uploads abandonados
 - **Status:** pending

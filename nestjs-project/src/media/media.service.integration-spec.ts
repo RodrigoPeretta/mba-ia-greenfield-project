@@ -1,9 +1,4 @@
-import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
-import { mkdtemp, readFile, rm } from 'fs/promises';
-import { tmpdir } from 'os';
-import { join } from 'path';
-import { promisify } from 'util';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import mediaConfig from '../config/media.config';
@@ -13,41 +8,13 @@ import { StorageService } from '../storage/storage.service';
 import { InvalidMediaError } from './media.errors';
 import { MediaModule } from './media.module';
 import { MediaService } from './media.service';
+import {
+  generateTestVideo,
+  jpegWidth,
+  NOT_A_VIDEO,
+} from '../test/media-fixtures';
 
-const execFileAsync = promisify(execFile);
 const URL_TTL_SECONDS = 300;
-
-/** Width from the JPEG start-of-frame marker (SOF0..SOF2). */
-const jpegWidth = (jpeg: Buffer): number => {
-  for (let i = 2; i < jpeg.length - 9; i++) {
-    if (jpeg[i] === 0xff && jpeg[i + 1] >= 0xc0 && jpeg[i + 1] <= 0xc2) {
-      return jpeg.readUInt16BE(i + 7);
-    }
-  }
-  throw new Error('no SOF marker found');
-};
-
-/** Generates the 3s 1920x1080 test video (no audio) with ffmpeg's testsrc. */
-const generateTestVideo = async (): Promise<Buffer> => {
-  const dir = await mkdtemp(join(tmpdir(), 'media-spec-'));
-  const file = join(dir, 'testsrc.mp4');
-  try {
-    await execFileAsync('ffmpeg', [
-      '-v',
-      'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc=duration=3:size=1920x1080:rate=25',
-      '-pix_fmt',
-      'yuv420p',
-      file,
-    ]);
-    return await readFile(file);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-};
 
 describe('MediaService (integration — ffprobe/ffmpeg over MinIO signed URLs)', () => {
   let module: TestingModule;
@@ -78,11 +45,7 @@ describe('MediaService (integration — ffprobe/ffmpeg over MinIO signed URLs)',
     storage = module.get(StorageService);
 
     await storage.putObject(videoKey, await generateTestVideo(), 'video/mp4');
-    await storage.putObject(
-      textKey,
-      Buffer.from('this is plain text, not a video\n'.repeat(100)),
-      'video/mp4',
-    );
+    await storage.putObject(textKey, NOT_A_VIDEO, 'video/mp4');
   }, 60000);
 
   afterAll(async () => {
@@ -109,6 +72,27 @@ describe('MediaService (integration — ffprobe/ffmpeg over MinIO signed URLs)',
       await expect(
         media.probe(await signedUrl(textKey)),
       ).rejects.toBeInstanceOf(InvalidMediaError);
+    });
+  });
+
+  describe('probe — input that cannot be fetched', () => {
+    it('should not report a missing object (HTTP 404) as InvalidMediaError', async () => {
+      const error = await media
+        .probe(await signedUrl(`${prefix}/missing`))
+        .catch((e: unknown) => e);
+
+      expect(error).toBeDefined();
+      expect(error).not.toBeInstanceOf(InvalidMediaError);
+    });
+
+    it('should not report an unreachable storage as InvalidMediaError', async () => {
+      // Port 1 on the MinIO host: connection refused.
+      const unreachable = (await signedUrl(videoKey)).replace(':9000', ':1');
+
+      const error = await media.probe(unreachable).catch((e: unknown) => e);
+
+      expect(error).toBeDefined();
+      expect(error).not.toBeInstanceOf(InvalidMediaError);
     });
   });
 

@@ -5,6 +5,7 @@ import type { ConfigType } from '@nestjs/config';
 import mediaConfig from '../config/media.config';
 import {
   FFMPEG_BINARY,
+  FFMPEG_TRANSIENT_INPUT_ERRORS,
   FFPROBE_BINARY,
   PROBE_MAX_BUFFER_BYTES,
   THUMBNAIL_MAX_BUFFER_BYTES,
@@ -69,9 +70,10 @@ export class MediaService {
         },
       ));
     } catch (error) {
-      // Only a non-zero exit code means "unreadable media"; a timeout (killed
-      // by signal) or a missing binary is transient and must stay retryable.
-      if (hasExitCode(error)) {
+      // A non-zero exit code means "unreadable media" unless stderr shows the
+      // input could not be fetched (storage HTTP error, network). A timeout
+      // (killed by signal) or a missing binary is transient too: retryable.
+      if (hasExitCode(error) && !isTransientInputFailure(error)) {
         throw new InvalidMediaError('ffprobe could not read the file', {
           cause: error,
         });
@@ -151,6 +153,16 @@ function hasExitCode(error: unknown): boolean {
     typeof error === 'object' &&
     error !== null &&
     typeof (error as { code?: unknown }).code === 'number'
+  );
+}
+
+function isTransientInputFailure(error: unknown): boolean {
+  // execFile attaches stderr as a string (default encoding) or a Buffer.
+  const raw = (error as { stderr?: unknown }).stderr;
+  const stderr =
+    typeof raw === 'string' ? raw : Buffer.isBuffer(raw) ? raw.toString() : '';
+  return FFMPEG_TRANSIENT_INPUT_ERRORS.some((fragment) =>
+    stderr.includes(fragment),
   );
 }
 

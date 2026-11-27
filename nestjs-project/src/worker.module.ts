@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { rootConfigModule, rootTypeOrmModule } from './config/root-modules';
 import { QueueModule } from './queue/queue.module';
 import { StorageModule } from './storage/storage.module';
+import { VideoProcessingModule } from './videos/video-processing.module';
 
 /**
  * Root module of the video worker process: same configuration, database,
@@ -9,6 +10,12 @@ import { StorageModule } from './storage/storage.module';
  * no AuthModule).
  */
 @Module({
-  imports: [rootConfigModule, rootTypeOrmModule, QueueModule, StorageModule],
+  imports: [
+    rootConfigModule,
+    rootTypeOrmModule,
+    QueueModule,
+    StorageModule,
+    VideoProcessingModule,
+  ],
 })
 export class WorkerModule {}
