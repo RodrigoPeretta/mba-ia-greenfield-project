@@ -35,12 +35,11 @@ describe('Database migrations (integration)', () => {
 
     await dataSource.initialize();
 
-    await Promise.all([
-      ...MANAGED_TABLES.map((table) =>
-        dataSource.query(`DROP TABLE IF EXISTS "${table}" CASCADE`),
-      ),
-      dataSource.query(`DROP TABLE IF EXISTS "migrations" CASCADE`),
-    ]);
+    // One statement: parallel DROP ... CASCADE on FK-linked tables deadlocks.
+    const tables = [...MANAGED_TABLES, 'migrations']
+      .map((table) => `"${table}"`)
+      .join(', ');
+    await dataSource.query(`DROP TABLE IF EXISTS ${tables} CASCADE`);
 
     // Enum types outlive their tables (created by previous migration runs or by
     // other suites' `synchronize`), so the migrations' CREATE TYPE would fail.
@@ -49,11 +48,12 @@ describe('Database migrations (integration)', () => {
        JOIN pg_namespace n ON n.oid = t.typnamespace
        WHERE n.nspname = 'public' AND t.typtype = 'e'`,
     );
-    await Promise.all(
-      enumTypes.map(({ typname }) =>
-        dataSource.query(`DROP TYPE IF EXISTS "public"."${typname}" CASCADE`),
-      ),
-    );
+    if (enumTypes.length > 0) {
+      const types = enumTypes
+        .map(({ typname }) => `"public"."${typname}"`)
+        .join(', ');
+      await dataSource.query(`DROP TYPE IF EXISTS ${types} CASCADE`);
+    }
   });
 
   afterAll(async () => {
