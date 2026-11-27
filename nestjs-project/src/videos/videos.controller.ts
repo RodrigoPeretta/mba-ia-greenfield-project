@@ -21,6 +21,8 @@ import {
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
+import { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
+import { CompleteUploadDto } from './dto/complete-upload.dto';
 import { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import { InitiateUploadDto } from './dto/initiate-upload.dto';
 import { PresignPartsResponseDto } from './dto/presign-parts-response.dto';
@@ -161,6 +163,55 @@ export class VideosController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<UploadedPartsResponseDto> {
     return this.videoUploadsService.listUploadedParts(user.sub, id);
+  }
+
+  @Post(':id/upload/complete')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Complete the upload',
+    description:
+      'Completes the multipart upload with the uploaded parts and their ETags, checks the real size, moves the video to processing and enqueues the processing job.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'Video id' })
+  @ApiBody({ type: CompleteUploadDto })
+  @ApiResponse({
+    status: 202,
+    description: 'Upload completed; processing enqueued',
+    type: CompleteUploadResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation failed (id is not a uuid, invalid parts)',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: "VIDEO_NOT_FOUND — video does not exist or is someone else's",
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'INVALID_VIDEO_STATE — video is not a draft (includes a repeated completion)',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 422,
+    description:
+      'UPLOAD_INCOMPLETE — the storage rejected the part list; VIDEO_TOO_LARGE — real size above the limit',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async completeUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CompleteUploadDto,
+  ): Promise<CompleteUploadResponseDto> {
+    return this.videoUploadsService.complete(user.sub, id, dto.parts);
   }
 
   @Delete(':id/upload')

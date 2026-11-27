@@ -3,11 +3,13 @@ import {
   ListObjectsV2Command,
   type S3Client,
 } from '@aws-sdk/client-s3';
+import { getQueueToken } from '@nestjs/bullmq';
 import { type INestApplication, ValidationPipe } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import * as argon2 from 'argon2';
+import type { Queue } from 'bullmq';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
@@ -15,6 +17,7 @@ import { AppModule } from '../../src/app.module';
 import { DomainExceptionFilter } from '../../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../../src/common/filters/validation-exception.filter';
 import storageConfig from '../../src/config/storage.config';
+import { VIDEO_PROCESSING_QUEUE } from '../../src/queue/queue.constants';
 import { S3_INTERNAL_CLIENT } from '../../src/storage/storage.constants';
 import { StorageService } from '../../src/storage/storage.service';
 import { videoObjectKeys } from '../../src/storage/video-object-keys';
@@ -47,6 +50,19 @@ export async function createVideosE2eApp(): Promise<INestApplication<App>> {
   );
   await app.init();
   return app;
+}
+
+/** PUTs the bytes straight to the signed URL, without rewriting it. */
+export async function putToPresignedUrl(
+  url: string,
+  body: Buffer,
+): Promise<Response> {
+  return fetch(url, { method: 'PUT', body: Uint8Array.from(body) });
+}
+
+/** The `video-processing` queue (prefix `bull-test` in Jest, isolated from the worker). */
+export function getVideoProcessingQueue(app: INestApplication<App>): Queue {
+  return app.get<Queue>(getQueueToken(VIDEO_PROCESSING_QUEUE));
 }
 
 /**
@@ -96,6 +112,7 @@ export async function resetVideosState(
   } while (continuationToken);
 
   await cleanAllTables(dataSource);
+  await getVideoProcessingQueue(app).obliterate({ force: true });
   app.get<ThrottlerStorageService>(ThrottlerStorage).storage.clear();
 }
 

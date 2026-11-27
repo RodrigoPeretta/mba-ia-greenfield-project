@@ -1,13 +1,18 @@
 import { randomBytes } from 'crypto';
+import { getQueueToken } from '@nestjs/bullmq';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import type { Queue } from 'bullmq';
 import { DataSource, Repository } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { Channel } from '../channels/entities/channel.entity';
+import queueConfig from '../config/queue.config';
 import storageConfig from '../config/storage.config';
 import videosConfig from '../config/videos.config';
+import { QueueModule } from '../queue/queue.module';
+import { VIDEO_PROCESSING_QUEUE } from '../queue/queue.constants';
 import { StorageService } from '../storage/storage.service';
 import { videoObjectKeys } from '../storage/video-object-keys';
 import {
@@ -28,44 +33,51 @@ describe('VideoUploadsService (integration — DB + MinIO)', () => {
   let storage: StorageService;
   let dataSource: DataSource;
   let videoRepository: Repository<Video>;
+  let queue: Queue;
 
   beforeAll(async () => {
     module = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({
           isGlobal: true,
-          load: [storageConfig, videosConfig],
+          load: [storageConfig, videosConfig, queueConfig],
         }),
         TypeOrmModule.forRoot(createTestDataSource(ALL_ENTITIES).options),
+        QueueModule,
         VideosModule,
       ],
     }).compile();
     service = module.get(VideoUploadsService);
+    queue = module.get(getQueueToken(VIDEO_PROCESSING_QUEUE));
     storage = module.get(StorageService);
     dataSource = module.get(DataSource);
     videoRepository = dataSource.getRepository(Video);
   });
 
   afterAll(async () => {
-    await abortOpenUploads();
+    await cleanVideosStorage();
+    await queue.obliterate({ force: true });
     await module.close();
   });
 
   beforeEach(async () => {
-    await abortOpenUploads();
+    await cleanVideosStorage();
     await cleanAllTables(dataSource);
+    await queue.obliterate({ force: true });
   });
 
-  /** MinIO lists multipart uploads only by exact key, so abort through the persisted upload ids. */
-  async function abortOpenUploads(): Promise<void> {
+  /**
+   * MinIO lists multipart uploads only by exact key, so abort through the
+   * persisted upload ids; completed originals are deleted by key.
+   */
+  async function cleanVideosStorage(): Promise<void> {
     const videos = await videoRepository.find();
     for (const video of videos) {
+      const key = videoObjectKeys(video.id).original;
       if (video.upload_id) {
-        await storage.abortMultipartUpload(
-          videoObjectKeys(video.id).original,
-          video.upload_id,
-        );
+        await storage.abortMultipartUpload(key, video.upload_id);
       }
+      await storage.deleteObject(key);
     }
   }
 
@@ -186,6 +198,43 @@ describe('VideoUploadsService (integration — DB + MinIO)', () => {
         service.cancel(stranger.id, video.id),
       ).rejects.toBeInstanceOf(VideoNotFoundException);
       expect(await videoRepository.findOneBy({ id: video.id })).not.toBeNull();
+    });
+  });
+
+  describe('complete', () => {
+    const PART_BYTES = 6 * 1024 * 1024;
+
+    it('should move the video to processing and enqueue process-video with jobId = videoId', async () => {
+      const { user } = await createUserWithChannel();
+      const { id } = await service.initiate(user.id, {
+        filename: 'aula.mp4',
+        content_type: 'video/mp4',
+        size_bytes: PART_BYTES,
+      });
+      const { parts } = await service.presignParts(user.id, id, [1]);
+      const response = await fetch(parts[0].url, {
+        method: 'PUT',
+        body: Uint8Array.from(randomBytes(PART_BYTES)),
+      });
+      const etag = response.headers.get('etag')!;
+
+      const result = await service.complete(user.id, id, [
+        { part_number: 1, etag },
+      ]);
+
+      expect(result).toMatchObject({ id, status: VideoStatus.PROCESSING });
+      const saved = await videoRepository.findOneByOrFail({ id });
+      expect(saved.status).toBe(VideoStatus.PROCESSING);
+      expect(saved.upload_id).toBeNull();
+      expect(saved.processing_started_at).toBeInstanceOf(Date);
+      expect(saved.size_bytes).toBe(PART_BYTES);
+      await expect(
+        storage.headObject(videoObjectKeys(id).original),
+      ).resolves.toMatchObject({ contentLength: PART_BYTES });
+
+      const job = await queue.getJob(id);
+      expect(job?.name).toBe('process-video');
+      expect(job?.data).toEqual({ videoId: id });
     });
   });
 });

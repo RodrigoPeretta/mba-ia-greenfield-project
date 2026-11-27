@@ -5,6 +5,7 @@ import { ChannelsService } from '../channels/channels.service';
 import videosConfig from '../config/videos.config';
 import { StorageService } from '../storage/storage.service';
 import { Video, VideoStatus } from './entities/video.entity';
+import { VideoProcessingProducer } from './video-processing.producer';
 import {
   titleFromFilename,
   VideoUploadsService,
@@ -13,6 +14,7 @@ import {
   InvalidPartNumberException,
   InvalidVideoStateException,
   UnsupportedVideoTypeException,
+  UploadIncompleteException,
   VideoNotFoundException,
   VideoTooLargeException,
 } from './videos.exceptions';
@@ -45,7 +47,11 @@ describe('VideoUploadsService', () => {
     presignUploadPart: jest.fn(),
     listParts: jest.fn(),
     abortMultipartUpload: jest.fn(),
+    completeMultipartUpload: jest.fn(),
+    headObject: jest.fn(),
+    deleteObject: jest.fn(),
   };
+  const producer = { enqueue: jest.fn() };
 
   const validDto = {
     filename: 'aula.mp4',
@@ -67,6 +73,7 @@ describe('VideoUploadsService', () => {
         { provide: getRepositoryToken(Video), useValue: repo },
         { provide: ChannelsService, useValue: channelsService },
         { provide: StorageService, useValue: storageService },
+        { provide: VideoProcessingProducer, useValue: producer },
         {
           provide: videosConfig.KEY,
           useValue: {
@@ -204,6 +211,13 @@ describe('VideoUploadsService', () => {
         () => service.listUploadedParts('user-1', VIDEO_ID),
       ],
       ['cancel', () => service.cancel('user-1', VIDEO_ID)],
+      [
+        'complete',
+        () =>
+          service.complete('user-1', VIDEO_ID, [
+            { part_number: 1, etag: '"e1"' },
+          ]),
+      ],
     ];
 
     it('should look the video up by id filtered by the caller channel owner', async () => {
@@ -335,6 +349,98 @@ describe('VideoUploadsService', () => {
           'storage down',
         );
         expect(repo.delete).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('complete', () => {
+      const PARTS = [
+        { part_number: 2, etag: '"e2"' },
+        { part_number: 1, etag: '"e1"' },
+      ];
+      const REAL_SIZE = 70000000;
+
+      beforeEach(() => {
+        repo.findOne.mockResolvedValue(draft({ slug: 'abcdefghijk' }));
+        repo.update.mockResolvedValue({ affected: 1 });
+        storageService.completeMultipartUpload.mockResolvedValue({ ok: true });
+        storageService.headObject.mockResolvedValue({
+          contentLength: REAL_SIZE,
+          contentType: 'video/mp4',
+        });
+        producer.enqueue.mockResolvedValue(undefined);
+      });
+
+      it('should complete, persist processing with the real size and enqueue the job', async () => {
+        const result = await service.complete('user-1', VIDEO_ID, PARTS);
+
+        expect(storageService.completeMultipartUpload).toHaveBeenCalledWith(
+          ORIGINAL_KEY,
+          'upload-1',
+          PARTS,
+        );
+        expect(repo.update).toHaveBeenCalledWith(
+          { id: VIDEO_ID, status: VideoStatus.DRAFT },
+          {
+            status: VideoStatus.PROCESSING,
+            size_bytes: REAL_SIZE,
+            upload_id: null,
+            processing_started_at: expect.any(Date) as Date,
+          },
+        );
+        expect(producer.enqueue).toHaveBeenCalledWith(VIDEO_ID);
+        expect(result).toEqual({
+          id: VIDEO_ID,
+          slug: 'abcdefghijk',
+          status: VideoStatus.PROCESSING,
+        });
+      });
+
+      it.each(['INVALID_PARTS', 'NO_SUCH_UPLOAD'])(
+        'should map a storage rejection (%s) to UploadIncompleteException and keep the draft',
+        async (reason) => {
+          storageService.completeMultipartUpload.mockResolvedValue({
+            ok: false,
+            reason,
+          });
+
+          await expect(
+            service.complete('user-1', VIDEO_ID, PARTS),
+          ).rejects.toBeInstanceOf(UploadIncompleteException);
+          expect(repo.update).not.toHaveBeenCalled();
+          expect(producer.enqueue).not.toHaveBeenCalled();
+        },
+      );
+
+      it('should delete the object and throw VideoTooLargeException when the real size exceeds the ceiling', async () => {
+        storageService.headObject.mockResolvedValue({
+          contentLength: MAX_SIZE + 1,
+          contentType: 'video/mp4',
+        });
+
+        await expect(
+          service.complete('user-1', VIDEO_ID, PARTS),
+        ).rejects.toBeInstanceOf(VideoTooLargeException);
+        expect(storageService.deleteObject).toHaveBeenCalledWith(ORIGINAL_KEY);
+        expect(repo.update).not.toHaveBeenCalled();
+        expect(producer.enqueue).not.toHaveBeenCalled();
+      });
+
+      it('should keep the processing transition when the enqueue fails', async () => {
+        producer.enqueue.mockRejectedValue(new Error('broker down'));
+
+        const result = await service.complete('user-1', VIDEO_ID, PARTS);
+
+        expect(result.status).toBe(VideoStatus.PROCESSING);
+        expect(repo.update).toHaveBeenCalledTimes(1);
+      });
+
+      it('should throw InvalidVideoStateException when a concurrent completion already moved the video', async () => {
+        repo.update.mockResolvedValue({ affected: 0 });
+
+        await expect(
+          service.complete('user-1', VIDEO_ID, PARTS),
+        ).rejects.toBeInstanceOf(InvalidVideoStateException);
+        expect(producer.enqueue).not.toHaveBeenCalled();
       });
     });
   });

@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 5/12 completed
+**SIs:** 6/12 completed
 
 ### SI-03.1 — Infra: broker de fila, object storage e FFmpeg no ambiente Docker
 - **Status:** completed
@@ -52,9 +52,16 @@
   - `listUploadedParts` deixa propagar `NoSuchUpload` (500) se o multipart expirou pelo `MINIO_API_STALE_UPLOADS_EXPIRY` antes da reconciliação do SI-03.10 — caso não previsto no Error Catalog.
 
 ### SI-03.6 — Endpoint POST /videos/:id/upload/complete e publicação do job de processamento
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 69 passing (51 em 6 suites unit/integration + 18 nos 3 e2e de vídeos — `videos-upload-complete` novo, `videos-upload-parts` e `videos-initiate-upload` re-rodados porque o helper compartilhado e o `AppModule` mudaram); `tsc --noEmit` OK; ESLint 0 erros
+- **Observations:**
+  - **Versões:** `library-refs.md` não fixa versões. `npm install` trouxe `@nestjs/bullmq@12.0.0`, que é ESM-only (`"type": "module"`) e incompatível com o build CommonJS/ts-jest do projeto; fixado `@nestjs/bullmq@^11.0.5` (peer `@nestjs/core ^10 || ^11`, CJS) com `bullmq@^6.7.0`.
+  - **`ioredis` explícito:** no `bullmq` 6 o `ioredis` virou peer dependency opcional; sem ele o `Queue` falha ao conectar (`BullMQ could not load the optional 'ioredis' package`). Adicionado `ioredis@^5.11.1` às dependências. Fix loop: 1 tentativa.
+  - **Desvio no teste do `QueueModule`:** o plano previa testar `MissingBullSharedConfigurationError` na falta do `forRootAsync`, mas no `@nestjs/bullmq` 11 esse erro só ocorre para `configKey` nomeado; com a config padrão a fila cai silenciosamente em `localhost:6379`. O teste passou a afirmar que a fila registrada recebe host/porta/prefixo do `queueConfig` (o que pega a regressão real), também em `video-queue.module.spec.ts`.
+  - `QueueModule` foi registrado no `AppModule` (infra global); `VideosModule` importa `VideoQueueModule`. Suites que compilam `VideosModule` isolado precisam de `QueueModule` + `queueConfig` (spec do módulo e integration spec atualizados).
+  - A transição `draft → processing` é um `UPDATE ... WHERE status = 'draft'`; se outra conclusão concorrente venceu (`affected = 0`), responde `409 INVALID_VIDEO_STATE` sem enfileirar.
+  - Se o `HeadObject` não encontrar o objeto logo após um `CompleteMultipartUpload` bem-sucedido, o service lança `Error` genérico (500) — caso não previsto no Error Catalog. No `VIDEO_TOO_LARGE`, o vídeo fica `draft` com o `upload_id` já consumido, como prevê o contrato; a limpeza fica com o SI-03.10.
+  - `putToPresignedUrl` e `getVideoProcessingQueue` foram para `test/helpers/videos-e2e.helpers.ts`; `resetVideosState` agora também faz `obliterate` da fila. O e2e do SI-03.5 manteve sua cópia local de `putToPresignedUrl` (não alterado).
 
 ### SI-03.7 — Infra: entrypoint e container do video worker
 - **Status:** pending

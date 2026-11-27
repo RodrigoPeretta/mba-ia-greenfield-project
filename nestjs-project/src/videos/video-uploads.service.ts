@@ -1,10 +1,10 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import videosConfig from '../config/videos.config';
-import { StorageService } from '../storage/storage.service';
+import { StorageService, type CompletedPart } from '../storage/storage.service';
 import { videoObjectKeys } from '../storage/video-object-keys';
 import type { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import type { InitiateUploadDto } from './dto/initiate-upload.dto';
@@ -17,12 +17,15 @@ import {
   VIDEO_SLUG_MAX_ATTEMPTS,
   VIDEO_TITLE_MAX_LENGTH,
 } from './videos.constants';
+import type { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
 import type { PresignPartsResponseDto } from './dto/presign-parts-response.dto';
+import { VideoProcessingProducer } from './video-processing.producer';
 import type { UploadedPartsResponseDto } from './dto/uploaded-parts-response.dto';
 import {
   InvalidPartNumberException,
   InvalidVideoStateException,
   UnsupportedVideoTypeException,
+  UploadIncompleteException,
   VideoNotFoundException,
   VideoTooLargeException,
 } from './videos.exceptions';
@@ -52,11 +55,14 @@ export function titleFromFilename(filename: string): string {
 
 @Injectable()
 export class VideoUploadsService {
+  private readonly logger = new Logger(VideoUploadsService.name);
+
   constructor(
     @InjectRepository(Video)
     private readonly videoRepository: Repository<Video>,
     private readonly channelsService: ChannelsService,
     private readonly storageService: StorageService,
+    private readonly videoProcessingProducer: VideoProcessingProducer,
     @Inject(videosConfig.KEY)
     private readonly config: ConfigType<typeof videosConfig>,
   ) {}
@@ -148,6 +154,63 @@ export class VideoUploadsService {
       part_size: this.config.uploadPartSizeBytes,
       part_count: this.partCount(video.size_bytes),
     };
+  }
+
+  /**
+   * Closes the client-driven handshake: completes the multipart, checks the
+   * real size, moves the draft to `processing` and enqueues `process-video`.
+   */
+  async complete(
+    userId: string,
+    videoId: string,
+    parts: CompletedPart[],
+  ): Promise<CompleteUploadResponseDto> {
+    const { video, uploadId } = await this.findOwnDraft(userId, videoId);
+    const key = videoObjectKeys(video.id).original;
+
+    const result = await this.storageService.completeMultipartUpload(
+      key,
+      uploadId,
+      parts,
+    );
+    if (!result.ok) {
+      throw new UploadIncompleteException();
+    }
+
+    const head = await this.storageService.headObject(key);
+    if (!head) {
+      throw new Error(`Completed object ${key} not found in storage`);
+    }
+    if (head.contentLength > this.config.maxSizeBytes) {
+      await this.storageService.deleteObject(key);
+      throw new VideoTooLargeException(this.config.maxSizeBytes);
+    }
+
+    // Conditional on `draft`: a concurrent completion that got here first wins.
+    const { affected } = await this.videoRepository.update(
+      { id: video.id, status: VideoStatus.DRAFT },
+      {
+        status: VideoStatus.PROCESSING,
+        size_bytes: head.contentLength,
+        upload_id: null,
+        processing_started_at: new Date(),
+      },
+    );
+    if (!affected) {
+      throw new InvalidVideoStateException(VideoStatus.PROCESSING);
+    }
+
+    try {
+      await this.videoProcessingProducer.enqueue(video.id);
+    } catch (error) {
+      // The reconciliation job re-enqueues stale `processing` videos.
+      this.logger.error(
+        `Failed to enqueue processing of video ${video.id}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+
+    return { id: video.id, slug: video.slug, status: VideoStatus.PROCESSING };
   }
 
   /** Aborts the multipart (an already gone upload is fine) and removes the draft. */
