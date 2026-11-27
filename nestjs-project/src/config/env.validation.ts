@@ -42,4 +42,6 @@ export const envValidationSchema = Joi.object({
     .default(14400),
   VIDEO_ABANDONED_UPLOAD_HOURS: Joi.number().integer().positive().default(24),
   VIDEO_PROCESSING_STALE_MINUTES: Joi.number().integer().positive().default(60),
+  MEDIA_PROBE_TIMEOUT_MS: Joi.number().integer().positive().default(600000),
+  MEDIA_THUMBNAIL_TIMEOUT_MS: Joi.number().integer().positive().default(120000),
 });

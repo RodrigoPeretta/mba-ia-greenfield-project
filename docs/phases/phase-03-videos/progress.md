@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 6/12 completed
+**SIs:** 8/12 completed
 
 ### SI-03.1 — Infra: broker de fila, object storage e FFmpeg no ambiente Docker
 - **Status:** completed
@@ -64,14 +64,24 @@
   - `putToPresignedUrl` e `getVideoProcessingQueue` foram para `test/helpers/videos-e2e.helpers.ts`; `resetVideosState` agora também faz `obliterate` da fila. O e2e do SI-03.5 manteve sua cópia local de `putToPresignedUrl` (não alterado).
 
 ### SI-03.7 — Infra: entrypoint e container do video worker
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 1 passing (`src/worker.module.spec.ts`) + 2 specs de módulo re-rodados (`videos.module`, `queue.module`) por causa do refactor do `AppModule`; `tsc --noEmit` OK; ESLint 0 erros; `npm run build` gera `dist/main.js` e `dist/worker.js`
+- **Observations:**
+  - **Configuração raiz compartilhada:** `ConfigModule.forRoot` (namespaces + `envValidationSchema`) e `TypeOrmModule.forRootAsync` foram extraídos para `src/config/root-modules.ts` e passaram a ser importados por `AppModule` e `WorkerModule`, para que um namespace novo não fique faltando em um dos dois processos. O comportamento do `AppModule` não muda.
+  - O teste do `WorkerModule` conecta no DB real (o `forRootAsync` conecta no `init`), mas mantém o sufixo `.spec.ts` previsto no plano e já usado pelos specs de módulo existentes (`videos.module.spec.ts`). Ele afirma DataSource inicializado, `StorageService` resolvido e ausência de `HttpAdapter`.
+  - ACs verificados no Docker: o container sobe e o log termina em `Video worker started` sem erro de DI; `ports=[]`; o `docker compose stop` levou 1,4 s (sem SIGKILL) e não deixou erro de conexão no log. **Parcial:** o container sai com `Exited (1)` porque o `npm run` reporta `npm error signal SIGTERM` quando o filho recebe o sinal. É ruído do wrapper `npm` no modo dev; `start:worker:prod` (`node dist/worker`) não passa pelo npm. Follow-up: `init: true` ou chamar `nest`/`node` direto no `command`.
+  - **Risco de `dist/` compartilhado (follow-up):** `start:dev` (API) e `start:worker:dev` (worker) compilam com `deleteOutDir: true` no mesmo `dist/` do volume montado. Se a API estiver em watch, a subida do worker apaga o `dist/` dela, e vice-versa. Hoje a API só roda sob demanda (o container fica em `tail -f`). Uma saída é dar ao worker um `outDir` próprio via `--path tsconfig.worker.json`.
+  - A primeira compilação em watch dentro do container levou cerca de 3 min (bind mount no Windows); a inicialização do Nest em si leva menos de 1 s.
 
 ### SI-03.8 — Serviço de mídia: extração de metadados e thumbnail com ffprobe/ffmpeg
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 8 passing (3 suites: unit `thumbnailTimestamp` ×4, `MediaModule` compilation, integration ffprobe/ffmpeg reais sobre URL assinada interna do MinIO ×3) + `worker.module.spec` re-rodado (config raiz mudou); `tsc --noEmit` OK; ESLint 0 erros
+- **Observations:**
+  - **Timeouts configuráveis:** criado o namespace `media` (`src/config/media.config.ts`) com `MEDIA_PROBE_TIMEOUT_MS` (default 600000) e `MEDIA_THUMBNAIL_TIMEOUT_MS` (default 120000), validados no `envValidationSchema` e carregados em `root-modules.ts`. O plano não nomeava as variáveis; elas não constam no `.env.example` (as `VIDEO_*` também não).
+  - **`InvalidMediaError` só para saída ≠ 0 do ffprobe:** timeout (processo morto por sinal) e binário ausente (`ENOENT`) são relançados como estão, para continuarem retentáveis (`PROCESSING_FAILED`) em vez de virarem falha terminal. Limitação: o ffprobe também sai com código ≠ 0 quando a URL responde 403 ou o storage está fora, e esse caso vira `INVALID_MEDIA`. Distinguir exigiria ler o stderr; fica como follow-up para o SI-03.9 avaliar.
+  - Fix loop: 1 tentativa. O guard usava `instanceof Error`, que é falso no sandbox do Jest para erros criados pelo `child_process` (realm do Node). Foi trocado por uma checagem estrutural (`code` numérico).
+  - A thumbnail sai via `pipe:1` (stdout) e o probe/ffmpeg leem pela URL assinada, então nada do original é gravado em disco no serviço. Só o *setup* do teste gera o vídeo `testsrc` num diretório temporário, que é apagado logo depois do upload.
+  - O ffmpeg recebeu `-v error` além dos args do plano, para que logs de progresso não encham o buffer de stderr.
 
 ### SI-03.9 — Processor do job process-video (metadados, thumbnail e status terminal)
 - **Status:** pending
