@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 10/12 completed
+**SIs:** 11/12 completed
 
 ### SI-03.1 — Infra: broker de fila, object storage e FFmpeg no ambiente Docker
 - **Status:** completed
@@ -107,9 +107,14 @@
   - Na primeira execução combinada das 5 suítes o Jest imprimiu `Jest did not exit one second after the test run has completed`. Não se repetiu em 2 novas execuções combinadas nem com as suítes isoladas. É intermitente; provavelmente o fechamento de conexões (pg/ioredis) passa de 1 s. Vale observar no full suite.
 
 ### SI-03.11 — Endpoints GET /videos/:slug, /stream e /download
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 52 passing — unit/integration 27 (`parse-slug.pipe.spec`, `videos.service.spec`, `videos.service.integration-spec`, `videos.module.spec`) + e2e 25 (`test/videos-playback.e2e-spec.ts` novo, a partir de `specs/videos-playback.plan.md`, 7 cenários = 7 ACs; `videos-initiate-upload`, `videos-upload-parts` e `videos-upload-complete` re-rodados porque o controller mudou); `tsc --noEmit` OK; ESLint 0 erros
+- **Observations:**
+  - `ParseSlugPipe` reutiliza `VIDEO_SLUG_PATTERN` de `slug.util.ts` (SI-03.3), em vez de duplicar o regex. Lança `BadRequestException`, que o `ValidationExceptionFilter` formata como `400 VALIDATION_ERROR`.
+  - A sanitização do `Content-Disposition` (`attachmentDisposition`) remove caracteres `< 0x20`, `DEL` e `"`. É feita por código de caractere e não por regex, porque a regra `no-control-regex` do ESLint barra o regex equivalente. **Limitação (follow-up):** nomes com caracteres não-ASCII vão crus em `filename="..."`; o correto seria acrescentar `filename*=UTF-8''...` (RFC 6266/5987).
+  - `created_at`/`processed_at` são serializados com `toISOString()` no service, então o contrato `string (ISO-8601)` fica explícito no DTO de resposta.
+  - Os seeds do e2e usam um JPEG mínimo (SOI…EOI) para a thumbnail. O AC #1 confere que o storage serve `image/jpeg` pela URL pública assinada; a thumbnail real gerada pelo worker já foi verificada no SI-03.9.
+  - Nenhum byte de vídeo passa pela API: stream e download devolvem URL assinada pelo cliente público, e `Range`/`206` é do MinIO (verificado no integration com `bytes=0-99` e no e2e com `bytes=0-1023`).
 
 ### SI-03.12 — Contrato OpenAPI exportado e requisições de exemplo
 - **Status:** pending

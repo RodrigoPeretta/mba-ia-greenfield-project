@@ -27,14 +27,21 @@ import { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import { InitiateUploadDto } from './dto/initiate-upload.dto';
 import { PresignPartsResponseDto } from './dto/presign-parts-response.dto';
 import { PresignPartsDto } from './dto/presign-parts.dto';
+import { PlaybackUrlResponseDto } from './dto/playback-url-response.dto';
 import { UploadedPartsResponseDto } from './dto/uploaded-parts-response.dto';
+import { VideoDetailsResponseDto } from './dto/video-details-response.dto';
+import { ParseSlugPipe } from './pipes/parse-slug.pipe';
 import { VideoUploadsService } from './video-uploads.service';
+import { VideosService } from './videos.service';
 
 @ApiTags('videos')
 @ApiBearerAuth('access-token')
 @Controller('videos')
 export class VideosController {
-  constructor(private readonly videoUploadsService: VideoUploadsService) {}
+  constructor(
+    private readonly videoUploadsService: VideoUploadsService,
+    private readonly videosService: VideosService,
+  ) {}
 
   @Post()
   @ApiOperation({
@@ -248,5 +255,119 @@ export class VideosController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<void> {
     return this.videoUploadsService.cancel(user.sub, id);
+  }
+
+  // Playback routes come after the `:id/upload/*` routes so they never shadow them.
+
+  @Get(':slug')
+  @ApiOperation({
+    summary: 'Get video details',
+    description:
+      'Details and processing status of one of your videos, by its unique slug. thumbnail_url is a signed URL when the video is ready, null otherwise.',
+  })
+  @ApiParam({ name: 'slug', example: 'dQw4w9WgXcQ', description: 'Video slug' })
+  @ApiResponse({
+    status: 200,
+    description: 'Video details',
+    type: VideoDetailsResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation failed (slug is not 11 base64url characters)',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: "VIDEO_NOT_FOUND — video does not exist or is someone else's",
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async getDetails(
+    @CurrentUser() user: JwtPayload,
+    @Param('slug', ParseSlugPipe) slug: string,
+  ): Promise<VideoDetailsResponseDto> {
+    return this.videosService.getDetails(user.sub, slug);
+  }
+
+  @Get(':slug/stream')
+  @ApiOperation({
+    summary: 'Get a streaming URL',
+    description:
+      'Signed GET URL of the video file, served by the object storage with native Range/206 support. No video bytes go through the API.',
+  })
+  @ApiParam({ name: 'slug', example: 'dQw4w9WgXcQ', description: 'Video slug' })
+  @ApiResponse({
+    status: 200,
+    description: 'Signed streaming URL',
+    type: PlaybackUrlResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation failed (slug is not 11 base64url characters)',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: "VIDEO_NOT_FOUND — video does not exist or is someone else's",
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'VIDEO_NOT_READY — video is not ready',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async getStreamUrl(
+    @CurrentUser() user: JwtPayload,
+    @Param('slug', ParseSlugPipe) slug: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    return this.videosService.getStreamUrl(user.sub, slug);
+  }
+
+  @Get(':slug/download')
+  @ApiOperation({
+    summary: 'Get a download URL',
+    description:
+      'Signed GET URL of the video file whose response carries Content-Disposition: attachment with the original filename.',
+  })
+  @ApiParam({ name: 'slug', example: 'dQw4w9WgXcQ', description: 'Video slug' })
+  @ApiResponse({
+    status: 200,
+    description: 'Signed download URL',
+    type: PlaybackUrlResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation failed (slug is not 11 base64url characters)',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: "VIDEO_NOT_FOUND — video does not exist or is someone else's",
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'VIDEO_NOT_READY — video is not ready',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async getDownloadUrl(
+    @CurrentUser() user: JwtPayload,
+    @Param('slug', ParseSlugPipe) slug: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    return this.videosService.getDownloadUrl(user.sub, slug);
   }
 }
