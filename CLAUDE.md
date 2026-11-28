@@ -10,20 +10,22 @@ More info in the project overview: [docs/project-plan.md](docs/project-plan.md)
 
 This is a monorepo with two main areas:
 
-- `nestjs-project/` — Backend API (NestJS 11, TypeScript, Express). Contains modules for users, channels, videos, comments, etc.
+- `nestjs-project/` — Backend API (NestJS 11, TypeScript, Express) and the video worker (same codebase, separate entrypoint). Modules: auth, users, channels, mail, videos (upload, processing, playback), storage, queue, media.
 - `docs/` — Project documentation, architecture diagrams, and planning.
-- `next-frontend/` (Next.js) — not yet initialized
+- `next-frontend/` — Frontend (Next.js) with the phase 02 auth screens. The video UI is not part of phase 03 (backend-only).
 
 ## Architecture (C4 Container Diagram)
 
 See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 
 - **Frontend** (Next.js) → calls API via REST, streams from Object Storage
-- **API** (Nest.js) → business rules, auth, reads/writes DB, uploads to storage, publishes jobs to queue, sends emails
-- **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
+- **API** (Nest.js) → business rules, auth, reads/writes DB, signs storage URLs (video bytes go straight from the client to the storage, never through the API), publishes jobs to queue, sends emails
+- **Video Worker** (Nest.js application context + FFmpeg/ffprobe; Compose service `video-worker`, entrypoint `nestjs-project/src/worker.ts`) → consumes jobs from queue, extracts metadata and the thumbnail, updates DB and storage
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
-- **Object Storage** (S3/MinIO) → video files and thumbnails
-- **Message Queue** (TBD) → video processing job queue
+- **Object Storage** (S3-compatible; MinIO in Docker, Compose service `minio`) → video files and thumbnails in one private bucket
+- **Message Queue** (BullMQ on Valkey 8, Compose service `valkey`) → video processing job queue `video-processing`
+
+Phase 03 (videos) details — endpoints, status cycle, worker, env vars — live in `nestjs-project/CLAUDE.md` → "Videos (Phase 03)". Decisions: `docs/decisions/technical-decisions-phase-03-videos.md`; plan: `docs/phases/phase-03-videos/`.
 - **Email Service** (SMTP) → account confirmation and password recovery
 
 ## Docker Networking

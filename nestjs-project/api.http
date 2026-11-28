@@ -118,3 +118,87 @@ Content-Type: {{contentType}}
   "token": "{{resetToken}}",
   "new_password": "new-password123"
 }
+
+
+###
+# ─────────────────────────────────────────────
+# VÍDEOS — UPLOAD MULTIPART → PROCESSAMENTO → STREAMING
+# ─────────────────────────────────────────────
+# Pré-requisito: login (passo 4) feito. As variáveis abaixo são preenchidas
+# a partir das respostas de cada passo nomeado (@name).
+# Os bytes nunca passam pela API: o cliente faz PUT direto na URL assinada do storage.
+
+@videoId = {{initiateUpload.response.body.$.id}}
+@videoSlug = {{initiateUpload.response.body.$.slug}}
+@part1Url = {{partUrls.response.body.$.parts[0].url}}
+@part1Etag = {{uploadPart1.response.headers.ETag}}
+
+### 10. Iniciar upload — devolve id, slug e o plano de partes (part_size, part_count)
+# Para um arquivo de 1 parte, size_bytes deve ser ≤ part_size e igual ao tamanho real do arquivo.
+# @name initiateUpload
+POST {{baseUrl}}/videos
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "filename": "aula.mp4",
+  "content_type": "video/mp4",
+  "size_bytes": 1048576
+}
+
+
+### 11. URLs assinadas das partes (1–100 part_numbers por chamada)
+# @name partUrls
+POST {{baseUrl}}/videos/{{videoId}}/upload/part-urls
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "part_numbers": [1]
+}
+
+
+### 12. Enviar a parte 1 direto ao storage (sem Authorization: a URL já é assinada)
+# Troque o caminho pelo arquivo de vídeo local; o ETag da resposta é capturado em @part1Etag.
+# @name uploadPart1
+PUT {{part1Url}}
+
+< ./aula.mp4
+
+
+### 13. Partes já recebidas pelo storage (retomada de upload)
+GET {{baseUrl}}/videos/{{videoId}}/upload/parts
+Authorization: Bearer {{accessToken}}
+
+
+### 14. Concluir upload — 202, vídeo passa a processing e o job vai para a fila
+# O header ETag do storage já vem entre aspas ("..."), por isso {{part1Etag}} entra sem aspas no JSON.
+POST {{baseUrl}}/videos/{{videoId}}/upload/complete
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "parts": [
+    { "part_number": 1, "etag": {{part1Etag}} }
+  ]
+}
+
+
+### 15. Detalhes do vídeo — repita até status "ready" (thumbnail_url assinada) ou "failed"
+GET {{baseUrl}}/videos/{{videoSlug}}
+Authorization: Bearer {{accessToken}}
+
+
+### 16. URL de streaming (o player faz Range direto no storage → 206)
+GET {{baseUrl}}/videos/{{videoSlug}}/stream
+Authorization: Bearer {{accessToken}}
+
+
+### 17. URL de download (Content-Disposition: attachment com o nome original)
+GET {{baseUrl}}/videos/{{videoSlug}}/download
+Authorization: Bearer {{accessToken}}
+
+
+### 18. Abortar um upload em draft (alternativa ao passo 14) — 204
+DELETE {{baseUrl}}/videos/{{videoId}}/upload
+Authorization: Bearer {{accessToken}}
