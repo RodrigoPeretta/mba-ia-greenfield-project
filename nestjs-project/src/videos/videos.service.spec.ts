@@ -152,5 +152,19 @@ describe('VideosService', () => {
         'attachment; filename="abcd.mp4"',
       );
     });
+
+    it('should add an RFC 6266 filename* with an ASCII fallback for non-ASCII names', () => {
+      expect(attachmentDisposition('aula de programação.mp4')).toBe(
+        'attachment; filename="aula de programacao.mp4"; ' +
+          "filename*=UTF-8''aula%20de%20programa%C3%A7%C3%A3o.mp4",
+      );
+    });
+
+    it("should replace non-latin characters in the fallback and encode '()* in filename*", () => {
+      expect(attachmentDisposition("vídeo (1) 日本'*.mp4")).toBe(
+        'attachment; filename="video (1) __\'*.mp4"; ' +
+          "filename*=UTF-8''v%C3%ADdeo%20%281%29%20%E6%97%A5%E6%9C%AC%27%2A.mp4",
+      );
+    });
   });
 });

@@ -16,6 +16,9 @@ import {
 /** First printable ASCII code; below it (and DEL) are control characters. */
 const FIRST_PRINTABLE_CODE = 0x20;
 const DEL_CODE = 0x7f;
+const MAX_ASCII_CODE = 0x7f;
+/** Unicode combining diacritical marks, left apart by NFD ("ç" → "c" + U+0327). */
+const COMBINING_MARK = /\p{M}/u;
 
 /**
  * Owner-facing reads of a video by its unique slug. Playback bytes never go
@@ -120,7 +123,12 @@ export class VideosService {
   }
 }
 
-/** Control characters and `"` would break (or inject into) the header value. */
+/**
+ * Control characters and `"` would break (or inject into) the header value.
+ * Header values are read as Latin-1, so a non-ASCII name also goes in the
+ * RFC 6266 `filename*` (UTF-8, percent-encoded), with an ASCII `filename`
+ * fallback: "programação.mp4" → filename="programacao.mp4" + filename*.
+ */
 export function attachmentDisposition(filename: string): string {
   const safe = [...filename]
     .filter((char) => {
@@ -128,5 +136,25 @@ export function attachmentDisposition(filename: string): string {
       return code >= FIRST_PRINTABLE_CODE && code !== DEL_CODE && char !== '"';
     })
     .join('');
-  return `attachment; filename="${safe}"`;
+  const ascii = toAsciiFallback(safe);
+  if (ascii === safe) {
+    return `attachment; filename="${safe}"`;
+  }
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeRfc5987(safe)}`;
+}
+
+/** Strips diacritics ("ç" → "c"); any other non-ASCII character becomes "_". */
+function toAsciiFallback(value: string): string {
+  return [...value.normalize('NFD')]
+    .filter((char) => !COMBINING_MARK.test(char))
+    .map((char) => (char.codePointAt(0)! > MAX_ASCII_CODE ? '_' : char))
+    .join('');
+}
+
+/** `encodeURIComponent` leaves `'()*` as-is, but RFC 5987 requires them encoded. */
+function encodeRfc5987(value: string): string {
+  return encodeURIComponent(value).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
 }
