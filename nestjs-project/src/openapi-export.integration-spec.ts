@@ -110,6 +110,85 @@ describe('exportSpec (integration)', () => {
     }
   });
 
+  describe('/videos contract', () => {
+    type Operation = {
+      summary?: string;
+      security?: Array<Record<string, unknown>>;
+      responses: Record<
+        string,
+        { content?: Record<string, { schema?: { $ref?: string } }> }
+      >;
+    };
+    const apiErrorRef = '#/components/schemas/ApiErrorEnvelope';
+
+    // Paths and statuses from § API Contracts of phase-03-videos.
+    const videoOperations: Array<[string, string, string[]]> = [
+      ['post', '/videos', ['201', '400', '401', '415', '422']],
+      [
+        'post',
+        '/videos/{id}/upload/part-urls',
+        ['200', '400', '401', '404', '409', '422'],
+      ],
+      ['get', '/videos/{id}/upload/parts', ['200', '400', '401', '404', '409']],
+      [
+        'post',
+        '/videos/{id}/upload/complete',
+        ['202', '400', '401', '404', '409', '422'],
+      ],
+      ['delete', '/videos/{id}/upload', ['204', '400', '401', '404', '409']],
+      ['get', '/videos/{slug}', ['200', '400', '401', '404']],
+      ['get', '/videos/{slug}/stream', ['200', '400', '401', '404', '409']],
+      ['get', '/videos/{slug}/download', ['200', '400', '401', '404', '409']],
+    ];
+
+    const operationOf = (method: string, path: string): Operation | undefined =>
+      (document.paths as Record<string, Record<string, Operation>>)[path]?.[
+        method
+      ];
+
+    it('documents exactly the 8 video operations', () => {
+      const paths = document.paths as Record<string, Record<string, unknown>>;
+      const documented = Object.entries(paths)
+        .filter(([path]) => path.startsWith('/videos'))
+        .flatMap(([path, methods]) =>
+          Object.keys(methods).map((method) => `${method} ${path}`),
+        );
+
+      expect(documented.sort()).toEqual(
+        videoOperations.map(([method, path]) => `${method} ${path}`).sort(),
+      );
+    });
+
+    it.each(videoOperations)(
+      '%s %s lists the contract statuses, a summary and the bearer requirement',
+      (method, path, statuses) => {
+        const operation = operationOf(method, path)!;
+
+        expect(Object.keys(operation.responses).sort()).toEqual(
+          [...statuses].sort(),
+        );
+        expect(operation.summary?.length).toBeGreaterThan(0);
+        expect(operation.security?.some((req) => 'access-token' in req)).toBe(
+          true,
+        );
+      },
+    );
+
+    it.each(videoOperations)(
+      '%s %s describes every error status with the error envelope',
+      (method, path, statuses) => {
+        const operation = operationOf(method, path)!;
+
+        for (const status of statuses.filter((s) => Number(s) >= 400)) {
+          expect(
+            operation.responses[status].content?.['application/json']?.schema
+              ?.$ref,
+          ).toBe(apiErrorRef);
+        }
+      },
+    );
+  });
+
   it('all auth endpoints have a non-empty summary', () => {
     const paths = document.paths as Record<
       string,

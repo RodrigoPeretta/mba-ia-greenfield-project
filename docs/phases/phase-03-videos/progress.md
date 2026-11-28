@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
-**Status:** in_progress
-**SIs:** 11/12 completed
+**Status:** completed
+**SIs:** 12/12 completed
 
 ### SI-03.1 — Infra: broker de fila, object storage e FFmpeg no ambiente Docker
 - **Status:** completed
@@ -117,6 +117,31 @@
   - Nenhum byte de vídeo passa pela API: stream e download devolvem URL assinada pelo cliente público, e `Range`/`206` é do MinIO (verificado no integration com `bytes=0-99` e no e2e com `bytes=0-1023`).
 
 ### SI-03.12 — Contrato OpenAPI exportado e requisições de exemplo
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 26 passing (`openapi-export.integration-spec.ts`: 9 existentes + 17 novos cobrindo `/videos`); tsc OK; lint 0 errors
+- **Observations:**
+  - `openapi.json` regerado: os 8 paths `/videos/**` com exatamente os status de § API Contracts, `security: access-token` em todos e todo status ≥ 400 referenciando `ApiErrorEnvelope`. Um segundo `npm run openapi:export` não gera diff (`cmp` idêntico).
+  - `api.http`: passos 10–18 encadeados via `@name` (initiate → part-urls → PUT na URL assinada com ETag capturado do header → parts → complete → detalhes → stream → download → abort).
+  - **Follow-up (pré-existente, fase 02):** os DTOs de request saem com `properties: {}` no export (`RegisterDto`, `LoginDto`… e agora `InitiateUploadDto`, `PresignPartsDto`, `CompleteUploadDto`). O `openapi:export` roda via `ts-node`, sem o plugin `@nestjs/swagger` (só ativo no `nest build`), e `src/metadata.ts` é um stub vazio. O `openapi.json` versionado na fase 02 já tinha o mesmo vazio. Corrigir (gerar metadata com `PluginMetadataGenerator` ou `@ApiProperty` explícito) fica como tarefa separada.
+
+---
+
+## Completion report
+
+| Deliverable | Resultado |
+|---|---|
+| Infra (`db`, `valkey`, `minio`, `video-worker` running; `minio-init` exit 0) | ✅ |
+| Unit + integration (`npm test -- --runInBand`) | ✅ 47 suites, 312 testes |
+| E2E (`npm run test:e2e`) | ⚠️ com o comando literal (paralelo): 75/77, 2 falhas em `videos-upload-complete` por concorrência entre suítes no mesmo DB; a suíte isolada passa 5/5. ✅ com `--runInBand` (exigido pelo `nestjs-project/CLAUDE.md`): 7 suites, 77 testes |
+| `npx tsc --noEmit` | ✅ exit 0 |
+| `npm run lint` | ✅ 0 errors (23 warnings pré-existentes) |
+| `npm run build` → `dist/main.js` e `dist/worker.js` | ✅ ambos gerados |
+| Upload real > 5 GiB via `api.http` até `ready` + `206` + download, sem pico de memória na API | ⏳ manual, a cargo do usuário |
+
+**Observações da verificação final:**
+- O script `test:e2e` (`jest --config ./test/jest-e2e.json`) não força execução serial; o `nestjs-project/CLAUDE.md` diz que ele "já está configurado". Follow-up: incluir `--runInBand` no script (ou `maxWorkers: 1` no `jest-e2e.json`) e corrigir o comando dos Deliverables.
+- Confirmado na prática o risco do `dist/` compartilhado (SI-03.7): o `npm run build` apagou o `dist/` e o `video-worker` caiu com `MODULE_NOT_FOUND`; recuperado com `docker compose restart video-worker` (log `Video worker started`).
+- O aviso intermitente "Jest did not exit one second after the test run has completed" voltou a aparecer no e2e serial (todos os testes passaram).
+
+Follow-ups agregados: ver as observações marcadas como **Follow-up** em SI-03.3, SI-03.4, SI-03.7, SI-03.8, SI-03.9, SI-03.11 e SI-03.12 acima.
+
