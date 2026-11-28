@@ -136,7 +136,7 @@
 | `npx tsc --noEmit` | ✅ exit 0 |
 | `npm run lint` | ✅ 0 errors (23 warnings pré-existentes) |
 | `npm run build` → `dist/main.js` e `dist/worker.js` | ✅ ambos gerados |
-| Upload real > 5 GiB via `api.http` até `ready` + `206` + download, sem pico de memória na API | ⏳ manual, a cargo do usuário |
+| Upload real > 5 GiB até `ready` + `206` + download, sem pico de memória na API | ✅ manual (2026-11-28): arquivo H.264 1080p de 5,21 GiB (5.598.147.473 bytes), 84 partes de 64 MiB enviadas direto ao MinIO em 12 s; `complete` → `202`; `ready` em ~10 s (560000 ms, 1920x1080, h264, thumbnail `image/jpeg`); stream `Range` no início e no fim → `206` com `Content-Range: …/5598147473`; download com `filename*` UTF-8 para `aula de programação.mp4`. Memória do container `nestjs-api` estável em 653–657 MiB durante o envio. Feito com script fora do repositório (o `api.http` cobre o fluxo de 1 parte); dados de teste removidos. |
 
 **Observações da verificação final:**
 - O script `test:e2e` (`jest --config ./test/jest-e2e.json`) não força execução serial; o `nestjs-project/CLAUDE.md` diz que ele "já está configurado". Follow-up: incluir `--runInBand` no script (ou `maxWorkers: 1` no `jest-e2e.json`) e corrigir o comando dos Deliverables.
